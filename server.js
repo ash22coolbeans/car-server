@@ -4,45 +4,65 @@ const { Server } = require("socket.io");
 
 const app = express();
 const server = http.createServer(app);
+
 const io = new Server(server, {
     cors: { origin: "*" }
 });
 
-const players = {};
+/* ================= ROOMS ================= */
+const rooms = {}; // roomId -> players
 
 io.on("connection", (socket) => {
-    console.log("Player connected:", socket.id);
 
-    // add player
-    players[socket.id] = {
-        x: 0,
-        z: 0,
-        rot: 0
-    };
+    socket.on("joinRoom", ({ roomId, username }) => {
 
-    // send existing players
-    socket.emit("currentPlayers", players);
+        socket.roomId = roomId;
+        socket.username = username;
 
-    // broadcast new player
-    socket.broadcast.emit("newPlayer", {
-        id: socket.id,
-        data: players[socket.id]
+        if (!rooms[roomId]) {
+            rooms[roomId] = {};
+        }
+
+        rooms[roomId][socket.id] = {
+            username,
+            x: 0,
+            z: 0,
+            rot: 0
+        };
+
+        socket.join(roomId);
+
+        // send current players in room
+        socket.emit("currentPlayers", rooms[roomId]);
+
+        // notify others
+        socket.to(roomId).emit("newPlayer", {
+            id: socket.id,
+            data: rooms[roomId][socket.id]
+        });
     });
 
-    // receive movement
     socket.on("update", (data) => {
-        if (players[socket.id]) {
-            players[socket.id] = data;
-            socket.broadcast.emit("playerMoved", {
-                id: socket.id,
-                data
-            });
-        }
+        const roomId = socket.roomId;
+        if (!roomId || !rooms[roomId]) return;
+
+        rooms[roomId][socket.id] = {
+            ...rooms[roomId][socket.id],
+            ...data
+        };
+
+        socket.to(roomId).emit("playerMoved", {
+            id: socket.id,
+            data: rooms[roomId][socket.id]
+        });
     });
 
     socket.on("disconnect", () => {
-        delete players[socket.id];
-        io.emit("playerDisconnected", socket.id);
+        const roomId = socket.roomId;
+        if (!roomId || !rooms[roomId]) return;
+
+        delete rooms[roomId][socket.id];
+        io.to(roomId).emit("playerDisconnected", socket.id);
     });
 });
 
